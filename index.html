@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Essen in der Nähe</title>
 <meta name="description" content="Zeigt Restaurants, Imbisse und Cafés in der Nähe des aktuellen Standorts auf einer Karte und in einer Liste, mit Speisekarten-Link, Bewertung und Route über Google Maps.">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#d6127e">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Essen">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
@@ -219,6 +227,7 @@ $('radius').onchange=load;$('kind').onchange=load;$('q').oninput=render;
 $('keySave').onclick=()=>{const v=$('key').value.trim();store.set('gkey',v||null);$('key').value='';$('gset').open=false;status(v?'Google-Key gespeichert.':'');load()};
 $('keyDel').onclick=()=>{store.set('gkey',null);$('key').value='';status('Google-Key entfernt, nutze OpenStreetMap.');load()};
 if(store.get('gkey'))$('key').placeholder='Key ist gespeichert';
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 }
 </script>
 </body>
