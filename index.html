@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Essen in der Nähe</title>
+<meta name="description" content="Zeigt Restaurants, Imbisse und Cafés in der Nähe des aktuellen Standorts auf einer Karte und in einer Liste, mit Speisekarten-Link, Bewertung und Route über Google Maps.">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfbf2,#0d1c24);--ink:light-dark(#13242e,#e6eef0);--sea:light-dark(#bfe3ee,#123341);
+--line:light-dark(#d9d9c8,#24404d);--brown:light-dark(#a8551b,#e0a070);--mag:#d6127e;--card:light-dark(#ffffff,#132834);--mute:light-dark(#4d5d66,#9fb2ba)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Overpass,system-ui,sans-serif;overflow-x:clip}
+header{background:var(--sea);padding:14px 16px 12px}
+h1{margin:0;font-size:clamp(26px,6vw,40px);line-height:1.05;font-weight:800}
+header p{margin:4px 0 0;color:var(--mute);font-size:14px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line);align-items:center}
+button,select,input{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 12px}
+button{cursor:pointer;font-weight:600}
+button.go{background:var(--mag);color:#fff;border-color:var(--mag)}
+:focus-visible{outline:3px solid var(--mag);outline-offset:2px}
+.bar input[type=search]{flex:1 1 160px}
+main{display:grid;grid-template-columns:minmax(0,1fr)}
+#map{height:45vh;min-height:260px;background:var(--sea)}
+#list{padding:8px 16px 40px}
+@media(min-width:900px){main{grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);height:calc(100vh - 150px)}#map{height:100%}#list{overflow:auto}}
+.st{color:var(--mute);font-size:14px;padding:8px 0}
+.r{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin:10px 0}
+.r.sel{border-color:var(--mag);box-shadow:0 0 0 2px var(--mag)}
+.r h2{margin:0;font-size:19px;line-height:1.2;cursor:pointer}
+.meta{color:var(--mute);font-size:14px;margin-top:2px}
+.dist{color:var(--brown);font-weight:700}
+.stars{color:var(--mag);font-weight:700}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.acts a{display:inline-flex;align-items:center;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line);color:var(--ink);text-decoration:none;font-weight:600;font-size:15px}
+.acts a.route{background:var(--mag);border-color:var(--mag);color:#fff}
+.acts a.none{opacity:.5;pointer-events:none}
+details{padding:0 16px 10px}
+details summary{cursor:pointer;color:var(--mute);font-size:14px;min-height:32px}
+details .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+details input{flex:1 1 220px}
+.note{font-size:13px;color:var(--mute)}
+#addr{display:none;gap:8px;flex-wrap:wrap;padding:0 16px 10px}
+#addr input{flex:1 1 200px}
+</style>
+</head>
+<body>
+<header>
+<h1>Essen in der Nähe</h1>
+<p>Restaurants rund um deinen Standort, mit Speisekarte, Bewertung und Route.</p>
+</header>
+<div class="bar">
+<button class="go" id="locate">Mein Standort</button>
+<button id="addrBtn">Adresse eingeben</button>
+<select id="radius" aria-label="Umkreis">
+<option value="500">500 m</option><option value="1000" selected>1 km</option><option value="2000">2 km</option><option value="5000">5 km</option>
+</select>
+<select id="kind" aria-label="Art">
+<option value="restaurant">Restaurants</option><option value="restaurant|fast_food">+ Imbiss</option><option value="restaurant|fast_food|cafe">+ Imbiss + Café</option>
+</select>
+<input type="search" id="q" placeholder="Filter: z. B. Pizza, Italienisch" aria-label="Filter">
+</div>
+<div id="addr"><input id="addrIn" placeholder="Straße, Ort" aria-label="Adresse"><button id="addrGo">Suchen</button></div>
+<details id="gset">
+<summary>Google-Bewertungen einschalten (optional)</summary>
+<div class="row"><input id="key" type="password" placeholder="Google Places API-Key" autocomplete="off" aria-label="API-Key"><button id="keySave">Speichern</button><button id="keyDel">Entfernen</button></div>
+<p class="note">Ohne Key kommen die Daten von OpenStreetMap (ohne Sterne). Mit Key holt die Seite Sterne, Anzahl Bewertungen und „jetzt geöffnet“ direkt von Google. Der Key bleibt nur in diesem Browser gespeichert.</p>
+</details>
+<main>
+<div id="map"></div>
+<div id="list"><p class="st" id="status">Tippe auf „Mein Standort“, um zu starten.</p><div id="items"></div></div>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k){try{return localStorage.getItem(k)}catch(e){return null}},set(k,v){try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+const CUIS={italian:'Italienisch',pizza:'Pizza',german:'Deutsch',regional:'Regional',greek:'Griechisch',turkish:'Türkisch',kebab:'Döner/Kebab',asian:'Asiatisch',chinese:'Chinesisch',japanese:'Japanisch',sushi:'Sushi',thai:'Thailändisch',vietnamese:'Vietnamesisch',indian:'Indisch',mexican:'Mexikanisch',burger:'Burger',american:'Amerikanisch',french:'Französisch',spanish:'Spanisch',steak_house:'Steakhaus',seafood:'Fisch',fish:'Fisch',vegetarian:'Vegetarisch',vegan:'Vegan',coffee_shop:'Café',cake:'Kuchen',ice_cream:'Eis',sandwich:'Sandwich',chicken:'Hähnchen',korean:'Koreanisch',lebanese:'Libanesisch',croatian:'Kroatisch',balkan:'Balkan',bavarian:'Bayerisch',austrian:'Österreichisch',international:'International',mediterranean:'Mediterran',arab:'Arabisch',persian:'Persisch',syrian:'Syrisch'};
+const KIND={restaurant:'Restaurant',fast_food:'Imbiss',cafe:'Café'};
+const PRICE={PRICE_LEVEL_INEXPENSIVE:'€',PRICE_LEVEL_MODERATE:'€€',PRICE_LEVEL_EXPENSIVE:'€€€',PRICE_LEVEL_VERY_EXPENSIVE:'€€€€'};
+
+let pos=null,data=[],markers=[],sel=null,me=null,ring=null;
+const map=L.map('map',{zoomControl:true}).setView([51.16,10.45],6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map);
+const layer=L.layerGroup().addTo(map);
+
+const status=t=>{$('status').textContent=t};
+const dist=(a,b,c,d)=>{const R=6371e3,r=Math.PI/180,x=(c-a)*r,y=(d-b)*r,h=Math.sin(x/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(y/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
+const fmtD=m=>m<1000?Math.round(m/10)*10+' m':(m/1000).toFixed(1).replace('.',',')+' km';
+const walk=m=>Math.max(1,Math.round(m*1.3/80))+' Min. zu Fuß';
+
+function dirUrl(r,mode){
+  const p=new URLSearchParams({api:'1',destination:r.lat+','+r.lon,travelmode:mode});
+  if(r.gid)p.set('destination_place_id',r.gid);
+  if(pos)p.set('origin',pos.lat+','+pos.lon);
+  return 'https://www.google.com/maps/dir/?'+p;
+}
+function gUrl(r){
+  if(r.gmaps)return r.gmaps;
+  return 'https://www.google.com/maps/search/?'+new URLSearchParams({api:'1',query:r.name+' '+(r.addr||(r.lat+','+r.lon))});
+}
+function menuUrl(r){
+  if(r.menu)return r.menu;
+  return null;
+}
+
+async function overpass(){
+  const rad=$('radius').value,k=$('kind').value;
+  const q=`[out:json][timeout:25];nwr["amenity"~"^(${k})$"]["name"](around:${rad},${pos.lat},${pos.lon});out center tags 300;`;
+  const hosts=['https://overpass-api.de/api/interpreter','https://maps.mail.ru/osm/tools/overpass/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+  let j=null,err;
+  for(const h of hosts){
+    const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),20000);
+    try{const r=await fetch(h,{method:'POST',signal:ac.signal,body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});if(!r.ok)throw new Error('HTTP '+r.status);const t=await r.json();if(!Array.isArray(t.elements))throw new Error('Serverfehler');j=t;break}catch(e){err=e}finally{clearTimeout(tm)}
+  }
+  if(!j)throw err||new Error('Keine Antwort');
+  return j.elements.map(e=>{
+    const t=e.tags||{},lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;
+    const cu=(t.cuisine||'').split(';').map(s=>s.trim()).filter(Boolean).map(c=>CUIS[c]||c.replace(/_/g,' '));
+    const addr=[[t['addr:street'],t['addr:housenumber']].filter(Boolean).join(' '),t['addr:city']].filter(Boolean).join(', ');
+    const web=t.website||t['contact:website']||'';
+    return {name:t.name,lat,lon,kind:KIND[t.amenity]||t.amenity,cuisine:cu.join(', '),addr,
+      hours:t.opening_hours||'',phone:t.phone||t['contact:phone']||'',
+      menu:t['website:menu']||t['menu:url']||t['contact:menu']||'',web,
+      veg:t['diet:vegan']==='yes'?'vegan':t['diet:vegetarian']==='yes'||t['diet:vegetarian']==='only'?'vegetarisch':''};
+  }).filter(r=>r.lat&&r.name);
+}
+
+async function google(key){
+  const k=$('kind').value.split('|');
+  const types=k.map(x=>({restaurant:'restaurant',fast_food:'fast_food_restaurant',cafe:'cafe'}[x]));
+  const r=await fetch('https://places.googleapis.com/v1/places:searchNearby',{method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':key,
+    'X-Goog-FieldMask':'places.id,places.displayName,places.location,places.rating,places.userRatingCount,places.googleMapsUri,places.formattedAddress,places.websiteUri,places.priceLevel,places.currentOpeningHours.openNow,places.primaryTypeDisplayName,places.nationalPhoneNumber'},
+    body:JSON.stringify({includedTypes:types,maxResultCount:20,rankPreference:'DISTANCE',languageCode:'de',
+      locationRestriction:{circle:{center:{latitude:pos.lat,longitude:pos.lon},radius:+$('radius').value}}})});
+  const j=await r.json();
+  if(!r.ok)throw new Error(j.error?.message||('HTTP '+r.status));
+  return (j.places||[]).map(p=>({name:p.displayName?.text,lat:p.location.latitude,lon:p.location.longitude,gid:p.id,
+    kind:p.primaryTypeDisplayName?.text||'',cuisine:'',addr:p.formattedAddress||'',rating:p.rating,count:p.userRatingCount,
+    price:PRICE[p.priceLevel]||'',open:p.currentOpeningHours?.openNow,gmaps:p.googleMapsUri,web:p.websiteUri||'',menu:'',phone:p.nationalPhoneNumber||''}));
+}
+
+async function load(){
+  if(!pos)return;
+  layer.clearLayers();$('items').innerHTML='';
+  const key=store.get('gkey');
+  status(key?'Lade Restaurants von Google …':'Lade Restaurants aus OpenStreetMap …');
+  try{
+    data=key?await google(key):await overpass();
+  }catch(e){status('Laden fehlgeschlagen: '+e.message+'. Bitte nochmal versuchen.');return}
+  data.forEach(r=>r.d=dist(pos.lat,pos.lon,r.lat,r.lon));
+  data.sort((a,b)=>a.d-b.d);
+  me=L.circleMarker([pos.lat,pos.lon],{radius:8,color:'#fff',weight:3,fillColor:'#1a73e8',fillOpacity:1}).addTo(layer).bindTooltip('Du bist hier');
+  ring=L.circle([pos.lat,pos.lon],{radius:+$('radius').value,color:'#a8551b',weight:1,fill:false,dashArray:'4 6'}).addTo(layer);
+  map.fitBounds(ring.getBounds(),{padding:[10,10]});
+  render();
+}
+
+function render(){
+  const f=$('q').value.trim().toLowerCase();
+  const list=data.filter(r=>!f||[r.name,r.cuisine,r.kind].join(' ').toLowerCase().includes(f));
+  markers.forEach(m=>layer.removeLayer(m));markers=[];
+  const key=!!store.get('gkey');
+  status(list.length?`${list.length} Treffer im Umkreis von ${fmtD(+$('radius').value)}${key?' (Google)':' (OpenStreetMap)'}`:'Nichts gefunden. Größeren Umkreis wählen?');
+  $('items').innerHTML=list.map((r,i)=>{
+    const stars=r.rating!=null?`<span class="stars">★ ${r.rating.toFixed(1).replace('.',',')}</span> (${r.count||0} Bewertungen)`:'';
+    const open=r.open===true?' · jetzt geöffnet':r.open===false?' · gerade geschlossen':'';
+    const menu=menuUrl(r);
+    return `<article class="r" id="r${i}">
+<h2 data-i="${i}">${esc(r.name)}</h2>
+<div class="meta"><span class="dist">${fmtD(r.d)}</span> · ${walk(r.d)}${r.kind?' · '+esc(r.kind):''}${r.cuisine?' · '+esc(r.cuisine):''}${r.veg?' · '+esc(r.veg):''}${r.price?' · '+esc(r.price):''}${esc(open)}</div>
+${stars?`<div class="meta">${stars}</div>`:''}
+${r.addr?`<div class="meta">${esc(r.addr)}</div>`:''}
+${r.hours?`<div class="meta">Öffnungszeiten: ${esc(r.hours)}</div>`:''}
+<div class="acts">
+<a class="route" href="${esc(dirUrl(r,'walking'))}" target="_blank" rel="noopener">Route zu Fuß</a>
+<a href="${esc(dirUrl(r,'driving'))}" target="_blank" rel="noopener">Auto</a>
+<a href="${esc(gUrl(r))}" target="_blank" rel="noopener">${r.rating!=null?'Bewertungen lesen':'Bewertungen auf Google'}</a>
+${menu?`<a href="${esc(menu)}" target="_blank" rel="noopener">Speisekarte</a>`:''}
+${r.web&&r.web!==menu?`<a href="${esc(r.web)}" target="_blank" rel="noopener">Website${menu?'':' (Speisekarte)'}</a>`:''}
+${!menu&&!r.web?`<a href="${esc('https://www.google.com/search?'+new URLSearchParams({q:r.name+' '+(r.addr||'')+' Speisekarte'}))}" target="_blank" rel="noopener">Speisekarte suchen</a>`:''}
+${r.phone?`<a href="tel:${esc(r.phone.replace(/[^+\d]/g,''))}">${esc(r.phone)}</a>`:''}
+</div></article>`}).join('');
+  list.forEach((r,i)=>{
+    const m=L.circleMarker([r.lat,r.lon],{radius:7,color:'#fff',weight:2,fillColor:'#d6127e',fillOpacity:.95}).addTo(layer);
+    m.bindTooltip(r.name);m.on('click',()=>pick(i,false));markers.push(m);
+  });
+}
+
+function pick(i,fly){
+  document.querySelectorAll('.r.sel').forEach(e=>e.classList.remove('sel'));
+  const el=$('r'+i);if(!el)return;el.classList.add('sel');
+  if(fly){const ll=markers[i].getLatLng();map.setView(ll,Math.max(map.getZoom(),16));markers[i].openTooltip()}
+  else el.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'nearest'});
+}
+
+$('items').addEventListener('click',e=>{const h=e.target.closest('h2[data-i]');if(h){pick(+h.dataset.i,true);if(innerWidth<900)$('map').scrollIntoView({behavior:'smooth'})}});
+$('locate').onclick=()=>{
+  if(!navigator.geolocation){status('Dein Browser kann den Standort nicht ermitteln. Bitte Adresse eingeben.');return}
+  status('Ermittle Standort …');
+  navigator.geolocation.getCurrentPosition(p=>{pos={lat:p.coords.latitude,lon:p.coords.longitude};load()},
+    e=>status('Standort nicht verfügbar ('+e.message+'). Bitte Standortfreigabe erlauben oder Adresse eingeben.'),
+    {enableHighAccuracy:true,timeout:15000,maximumAge:60000});
+};
+$('addrBtn').onclick=()=>{$('addr').style.display='flex';$('addrIn').focus()};
+async function geocode(){
+  const q=$('addrIn').value.trim();if(!q)return;
+  status('Suche Adresse …');
+  try{const r=await fetch('https://nominatim.openstreetmap.org/search?'+new URLSearchParams({q,format:'json',limit:'1','accept-language':'de'}));const j=await r.json();
+    if(!j[0]){status('Adresse nicht gefunden.');return}pos={lat:+j[0].lat,lon:+j[0].lon};load()}catch(e){status('Adresssuche fehlgeschlagen: '+e.message)}
+}
+$('addrGo').onclick=geocode;
+$('addrIn').addEventListener('keydown',e=>{if(e.key==='Enter')geocode()});
+$('radius').onchange=load;$('kind').onchange=load;$('q').oninput=render;
+$('keySave').onclick=()=>{const v=$('key').value.trim();store.set('gkey',v||null);$('key').value='';$('gset').open=false;status(v?'Google-Key gespeichert.':'');load()};
+$('keyDel').onclick=()=>{store.set('gkey',null);$('key').value='';status('Google-Key entfernt, nutze OpenStreetMap.');load()};
+if(store.get('gkey'))$('key').placeholder='Key ist gespeichert';
+}
+</script>
+</body>
+</html>
